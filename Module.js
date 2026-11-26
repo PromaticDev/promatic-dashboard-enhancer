@@ -5,8 +5,8 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
     // cambios o widget nuevo, patch por fix puntual. moduleBuild (fecha+hora)
     // lo escribe el script de publicación en cada publicación: es el cache-
     // busting del CSS y la traza en consola. No es la versión.
-    version: '0.31.3',
-    moduleBuild: '2026-11-05-1836',
+    version: '0.32.0',
+    moduleBuild: '2026-11-26-1500',
 
     statics: {
         DEBUG_STORAGE_KEY: 'promatic_dashboard_enhancer_debug',
@@ -224,8 +224,74 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
     // (branches.clientMap[i].groupNames[j]) usa 4 niveles.
     CONFIG_MAX_DEPTH: 8,
 
+    // Tope de espera de la consulta de acceso (_checkExtensionAccess): si PILOT
+    // no responde, el dashboard aparece igual en vez de quedar oculto. No vive
+    // en config.sistema porque la consulta sale al inicio de initModule, antes
+    // de que se cargue config.json o la config remota: un valor ahí nunca
+    // llegaría a aplicarse.
+    ACCESS_CHECK_TIMEOUT_MS: 8000,
+
     initModule: function () {
+        var me = this;
         console.log('[promatic_dashboard_enhancer] BUILD ' + this.moduleBuild + ' — initModule: inicio');
+        this._checkExtensionAccess(function (allowed) {
+            if (!allowed) {
+                console.log('[promatic_dashboard_enhancer] initModule: la cuenta no tiene acceso a esta extensión; no se agrega el tab');
+                return;
+            }
+            me._startModule();
+        });
+    },
+
+    /**
+     * Pregunta a PILOT si la cuenta de la sesión puede usar esta extensión.
+     *
+     * Por qué existe: cuando el administrador le quita el acceso a una cuenta
+     * desde el Admin Panel, PILOT la saca de las listas de extensiones pero el
+     * tab de quien ya la había activado sigue apareciendo (se arma aquí, en
+     * initModule). getSettings sí valida el acceso en el servidor y rechaza la
+     * promesa, así que se usa como señal.
+     *
+     * Solo se bloquea con el rechazo por acceso. Cualquier otro error, la
+     * ausencia de la API (instalaciones sin ella) o una respuesta que no llega
+     * dejan seguir: no se oculta el dashboard a quien sí tiene acceso por un
+     * fallo de red o un cambio de formato. No es una barrera de seguridad (el
+     * código es público): evita que una cuenta sin acceso use la extensión.
+     *
+     * El nombre sale de la clase y no de extensionName porque la copia de
+     * producción solo renombra la clase y la ruta base.
+     *
+     * @param {Function} done Se llama una sola vez: true = continuar, false = sin acceso.
+     */
+    _checkExtensionAccess: function (done) {
+        var finished = false, timer;
+        function finish(allowed) {
+            if (finished) { return; }
+            finished = true;
+            clearTimeout(timer);
+            done(allowed);
+        }
+        var api = window.Pilot && Pilot.Extensions;
+        if (!api || typeof api.getSettings !== 'function') { return finish(true); }
+        var parts = /^Store\.([^.]+)\.Module$/.exec(this.$className || '');
+        var name = parts ? parts[1] : this.extensionName;
+        timer = setTimeout(function () { finish(true); }, this.ACCESS_CHECK_TIMEOUT_MS);
+        try {
+            Promise.resolve(api.getSettings(name, 'effective')).then(function () {
+                finish(true);
+            }, function (err) {
+                var msg = String(err && err.message ? err.message : err);
+                // Texto que devuelve el servidor cuando la cuenta no tiene acceso.
+                if (/not available to this account/i.test(msg)) { return finish(false); }
+                console.warn('[promatic_dashboard_enhancer] consulta de acceso falló, se continúa: ' + msg);
+                finish(true);
+            });
+        } catch (e) {
+            finish(true);
+        }
+    },
+
+    _startModule: function () {
         // Circuit breaker por sesión: los endpoints propios que ya dieron 401
         // se saltan (sin fetch) hasta el próximo F5, para no generar tráfico
         // inútil contra rutas bloqueadas para esta cuenta. Solo aplica a
