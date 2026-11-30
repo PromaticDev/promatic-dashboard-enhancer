@@ -5,8 +5,8 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
     // cambios o widget nuevo, patch por fix puntual. moduleBuild (fecha+hora)
     // lo escribe el script de publicación en cada publicación: es el cache-
     // busting del CSS y la traza en consola. No es la versión.
-    version: '0.32.1',
-    moduleBuild: '2026-11-30-1635',
+    version: '0.32.2',
+    moduleBuild: '2026-11-30-1726',
 
     statics: {
         DEBUG_STORAGE_KEY: 'promatic_dashboard_enhancer_debug',
@@ -3327,7 +3327,7 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
      * Secciones del modal «Ajustes» que le corresponden a quien lo abre.
      * Apariencia es para todos; Parámetros básicos e Historial, para quien
      * edita la config (administrador o superadmin del token); Parámetros de
-     * sistema, solo para el superadmin (son de lectura y los fija Promatic);
+     * sistema y Carpetas y grupos, solo para el superadmin (los fija Promatic);
      * Errores, para el administrador de PILOT o quien edita la config. Los
      * parámetros básicos tienen su propia sección para que su botón de
      * guardado no se confunda con el de la vista. Es solo presentación: la
@@ -3338,7 +3338,10 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
         var out = [{ id: 'apariencia', title: l('Apariencia') }];
         var edita = this.canEditConfig();
         if (edita) { out.push({ id: 'parametros', title: l('Parámetros básicos') }); }
-        if (this.isSuperAdmin()) { out.push({ id: 'sistema', title: l('Parámetros de sistema') }); }
+        if (this.isSuperAdmin()) {
+            out.push({ id: 'sistema', title: l('Parámetros de sistema') });
+            out.push({ id: 'carpetas', title: l('Carpetas y grupos') });
+        }
         if (edita) { out.push({ id: 'historial', title: l('Historial') }); }
         if (edita || this.isAdminUser()) { out.push({ id: 'errores', title: l('Errores') }); }
         return out;
@@ -3384,10 +3387,17 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
             sistema: this.isSuperAdmin() ?
                 '<h4>' + esc(l('Parámetros de sistema (solo lectura)')) + '</h4>' +
                 '<p class="promatic_dashboard_enhancer-ctl__hint">' + esc(l('Los fija Promatic; no se cambian desde esta pantalla.')) + '</p>' +
-                '<table class="promatic_dashboard_enhancer-ctl__table">' + paramRows + '</table>' : '',
+                '<table class="promatic_dashboard_enhancer-ctl__table">' + paramRows + '</table>' +
+                '<div id="' + idBase + '-hist-config_sistema">' + esc(l('Cargando…')) + '</div>' +
+                this._factoryResetHtml() : '',
+            // Reservada: la edición de carpetas y grupos llegará en una versión próxima; hoy solo su historial.
+            carpetas: this.isSuperAdmin() ?
+                '<h4>' + esc(l('Carpetas y grupos')) + '</h4>' +
+                '<p class="promatic_dashboard_enhancer-ctl__hint">' + esc(l('Próximamente: aquí se configurarán las carpetas de flota y los grupos de geocercas de la cuenta.')) + '</p>' +
+                '<div id="' + idBase + '-hist-config_sensible">' + esc(l('Cargando…')) + '</div>' : '',
             // Foto al abrir el modal: el registro no se actualiza mientras está abierto.
             errores: this.isAdminUser() || this.canEditConfig() ? this._errorLogHtml() : '',
-            historial: '<div id="' + idBase + '-hist">' + esc(l('Cargando…')) + '</div>'
+            historial: '<div id="' + idBase + '-hist-config_publica">' + esc(l('Cargando…')) + '</div>'
         };
         secciones.forEach(function (sec, i) {
             nav += '<button type="button" class="promatic_dashboard_enhancer-ctl__navbtn' + (i === 0 ? ' promatic_dashboard_enhancer-ctl__navbtn--on' : '') +
@@ -3457,10 +3467,20 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
             ],
             listeners: {
                 afterrender: function (win) {
-                    var hist = document.getElementById(idBase + '-hist');
-                    if (hist) {
-                        me.listConfigHistory().then(function (rows) { hist.innerHTML = me._configHistoryHtml(rows); },
-                            function () { hist.textContent = l('No se pudo leer el historial.'); });
+                    // Un solo pedido llena el historial de cada pestaña que lo muestra.
+                    var kinds = Object.keys(me.HIST_TITULOS).filter(function (k) {
+                        return document.getElementById(idBase + '-hist-' + k);
+                    });
+                    if (kinds.length) {
+                        me.listConfigHistory().then(function (rows) {
+                            kinds.forEach(function (k) {
+                                document.getElementById(idBase + '-hist-' + k).innerHTML = me._historyVersionsHtml(rows, k);
+                            });
+                        }, function () {
+                            kinds.forEach(function (k) {
+                                document.getElementById(idBase + '-hist-' + k).textContent = l('No se pudo leer el historial.');
+                            });
+                        });
                     }
                     // Editar un campo marcado como inválido quita la marca.
                     var onEdit = function (e) {
@@ -3512,7 +3532,7 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
                                     : l('No se pudo guardar; no se cambió nada.'), true);
                             });
                         } else if (act.getAttribute('data-act') === 'volver') {
-                            var sel = document.querySelector('input[name="' + idBase + '-hist"]:checked');
+                            var sel = document.querySelector('input[name="' + idBase + '-hist-' + act.getAttribute('data-kind') + '"]:checked');
                             if (!sel) { say(l('Elige una versión de la lista.')); return; }
                             var parts = sel.value.split('|');
                             confirmRestore(l('Volver a una versión anterior'),
@@ -3858,45 +3878,69 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
         return p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
     },
 
+    /** Nombre visible de cada tipo de configuración que guarda el historial. */
+    HIST_TITULOS: {
+        config_publica: 'Configuración general',
+        config_sensible: 'Configuración de carpetas y grupos',
+        config_sistema: 'Configuración del sistema'
+    },
+
     /**
-     * Historial en dos acciones separadas, porque confundirlas borra lo
-     * personalizado de la cuenta (logo, rotación, etc.):
-     *  - «Volver a una versión anterior»: lista de selección única por tipo y
-     *    un botón (data-act="volver") que restaura la elegida.
-     *  - «Restaurar modo fábrica»: un botón por tipo (data-act="fabrica") que
-     *    deja esa configuración sin ajustes (versión 0, vuelve a config.json).
-     * Todo escapado; los botones los atiende el modal por delegación.
-     * @param {Object[]} rows filas de listar_historial_cuenta.
+     * Cuántas versiones se ofrecen para volver atrás, por tipo. Es un tope de
+     * la pantalla, no de la base: la base conserva más (la versión inicial y
+     * las últimas 20) y recortarla destruiría datos que no se pueden recuperar.
+     * Pocas opciones evitan volver a una versión muy vieja por error.
+     */
+    HIST_MAX: { config_publica: 5, config_sensible: 3, config_sistema: 3 },
+
+    /**
+     * Lista de versiones a las que se puede volver, de un solo tipo: las más
+     * recientes hasta HIST_MAX, selección única y un botón
+     * (data-act="volver") que restaura la elegida. La versión inicial entra
+     * solo si está entre las más recientes. Cada tipo tiene su propio grupo de
+     * selección: el botón de una pestaña nunca restaura una fila marcada en
+     * otra. Todo escapado; el modal atiende el botón por delegación.
+     * @param {Object[]} rows filas de listar_historial_cuenta (de cualquier tipo).
+     * @param {String} kind 'config_publica', 'config_sensible' o 'config_sistema'.
      * @return {String} HTML.
      */
-    _configHistoryHtml: function (rows) {
-        var esc = Ext.String.htmlEncode, name = 'promatic_dashboard_enhancer-ctl-hist';
+    _historyVersionsHtml: function (rows, kind) {
+        var esc = Ext.String.htmlEncode, name = 'promatic_dashboard_enhancer-ctl-hist-' + kind;
         var btn = 'promatic_dashboard_enhancer-ctl__btn';
-        var titulos = {
-            config_publica: l('Configuración general'),
-            config_sensible: l('Configuración de carpetas y grupos'),
-            config_sistema: l('Configuración del sistema')
-        };
         var motivos = { inicial: l('Inicial'), edicion: l('Edición'), restauracion: l('Restauración'), sql: l('Edición manual') };
-        // El administrador solo restaura la general; la base lo exige igual.
-        var tipos = this.isSuperAdmin() ? ['config_publica', 'config_sensible', 'config_sistema'] : ['config_publica'];
-        var out = '<h4>' + esc(l('Volver a una versión anterior')) + '</h4>';
-        tipos.forEach(function (kind) {
-            out += '<h5>' + esc(titulos[kind]) + '</h5>';
-            (rows || []).filter(function (r) { return r.kind === kind; }).forEach(function (r) {
-                out += '<label class="promatic_dashboard_enhancer-ctl__opt"><input type="radio" name="' + name + '" value="' +
-                    esc(kind + '|' + r.version) + '"> <b>' + esc(motivos[r.motivo] || r.motivo) + '</b><span>' +
-                    esc(this._fmtHistoryDate(r.created_at)) + ' · ' + esc(r.editor || '') + '</span></label>';
-            }, this);
+        var propias = (rows || []).filter(function (r) { return r.kind === kind; })
+            .sort(function (x, y) { return y.version - x.version; })
+            .slice(0, this.HIST_MAX[kind] || 5);
+        var out = '<h4>' + esc(l('Volver a una versión anterior')) + '</h4>' +
+            '<h5>' + esc(l(this.HIST_TITULOS[kind])) + '</h5>';
+        if (!propias.length) { return out + '<p>' + esc(l('Sin versiones guardadas.')) + '</p>'; }
+        propias.forEach(function (r) {
+            out += '<label class="promatic_dashboard_enhancer-ctl__opt"><input type="radio" name="' + name + '" value="' +
+                esc(kind + '|' + r.version) + '"> <b>' + esc(motivos[r.motivo] || r.motivo) + '</b><span>' +
+                esc(this._fmtHistoryDate(r.created_at)) + ' · ' + esc(r.editor || '') + '</span></label>';
         }, this);
-        out += '<button type="button" class="' + btn + '" data-act="volver">' + esc(l('Volver a la versión elegida')) + '</button>';
-        out += '<h4>' + esc(l('Restaurar modo fábrica')) + '</h4>' +
+        return out + '<button type="button" class="' + btn + '" data-act="volver" data-kind="' + esc(kind) + '">' +
+            esc(l('Volver a la versión elegida')) + '</button>';
+    },
+
+    /**
+     * «Restaurar modo fábrica»: un botón por tipo (data-act="fabrica") que deja
+     * esa configuración sin ajustes (versión 0, vuelve a config.json) y borra lo
+     * personalizado (logo, rotación). Es distinto de volver a una versión
+     * anterior y solo lo hace el superadmin: para los demás devuelve ''. La
+     * base lo exige igual.
+     * @return {String} HTML escapado.
+     */
+    _factoryResetHtml: function () {
+        if (!this.isSuperAdmin()) { return ''; }
+        var esc = Ext.String.htmlEncode, btn = 'promatic_dashboard_enhancer-ctl__btn';
+        var out = '<h4>' + esc(l('Restaurar modo fábrica')) + '</h4>' +
             '<p class="promatic_dashboard_enhancer-ctl__hint">' +
             esc(l('Deja la configuración sin ajustes y borra lo personalizado (logo, rotación y demás). No es lo mismo que volver a una versión anterior; queda en el historial.')) + '</p>';
-        tipos.forEach(function (kind) {
+        Object.keys(this.HIST_TITULOS).forEach(function (kind) {
             out += '<button type="button" class="' + btn + ' ' + btn + '--danger" data-act="fabrica" data-kind="' + esc(kind) + '">' +
-                esc(titulos[kind]) + '</button> ';
-        });
+                esc(l(this.HIST_TITULOS[kind])) + '</button> ';
+        }, this);
         return out;
     },
 

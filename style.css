@@ -2130,6 +2130,8 @@ a.promatic_dashboard_enhancer-rank-row:hover .promatic_dashboard_enhancer-chev {
     display: flex;
     gap: 1em;
     padding: 0;
+    /* Altura mínima fija para todas las secciones: el Historial con sus listas quedaba apretado y el modal saltaba de tamaño al cambiar de pestaña. */
+    min-height: 400px;
 }
 
 .promatic_dashboard_enhancer-ctl__nav {
