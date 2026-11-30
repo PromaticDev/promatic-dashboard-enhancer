@@ -5,8 +5,8 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
     // cambios o widget nuevo, patch por fix puntual. moduleBuild (fecha+hora)
     // lo escribe el script de publicación en cada publicación: es el cache-
     // busting del CSS y la traza en consola. No es la versión.
-    version: '0.32.0',
-    moduleBuild: '2026-11-26-1500',
+    version: '0.32.1',
+    moduleBuild: '2026-11-30-1635',
 
     statics: {
         DEBUG_STORAGE_KEY: 'promatic_dashboard_enhancer_debug',
@@ -3325,15 +3325,20 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
 
     /**
      * Secciones del modal «Ajustes» que le corresponden a quien lo abre.
-     * Apariencia es para todos; Historial, para quien edita la config
-     * (administrador o superadmin del token); Errores, para el administrador
-     * de PILOT o quien edita la config. Es solo presentación: la base valida
-     * cada escritura.
+     * Apariencia es para todos; Parámetros básicos e Historial, para quien
+     * edita la config (administrador o superadmin del token); Parámetros de
+     * sistema, solo para el superadmin (son de lectura y los fija Promatic);
+     * Errores, para el administrador de PILOT o quien edita la config. Los
+     * parámetros básicos tienen su propia sección para que su botón de
+     * guardado no se confunda con el de la vista. Es solo presentación: la
+     * base valida cada escritura.
      * @return {Object[]} [{ id, title }] en el orden del menú.
      */
     _ajustesSections: function () {
         var out = [{ id: 'apariencia', title: l('Apariencia') }];
         var edita = this.canEditConfig();
+        if (edita) { out.push({ id: 'parametros', title: l('Parámetros básicos') }); }
+        if (this.isSuperAdmin()) { out.push({ id: 'sistema', title: l('Parámetros de sistema') }); }
         if (edita) { out.push({ id: 'historial', title: l('Historial') }); }
         if (edita || this.isAdminUser()) { out.push({ id: 'errores', title: l('Errores') }); }
         return out;
@@ -3360,10 +3365,9 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
         };
         var paramRows = '';
         var rows = this._controlsParamRows();
-        var edita = this.canEditConfig();
         for (var i = 0; i < rows.length; i++) {
-            // La zona horaria se edita en el formulario: no se repite en la tabla.
-            if (edita && rows[i][0] === l('Zona horaria')) { continue; }
+            // La zona horaria se edita en Parámetros básicos: no se repite en la tabla de sistema.
+            if (rows[i][0] === l('Zona horaria')) { continue; }
             paramRows += '<tr><td>' + esc(rows[i][0]) + '</td><td>' + esc(String(rows[i][1])) + '</td></tr>';
         }
 
@@ -3375,10 +3379,12 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
                 radio('rac', 'RAC', l('Renta de autos sueltos')) +
                 radio('lop', 'LOP', l('Administrador de flota')) +
                 '<h4>' + esc(l('Widgets de la vista elegida')) + '</h4>' +
-                '<div id="' + idBase + '-widgets">' + this._controlsWidgetsHtml(current) + '</div>' +
-                (edita ? this._appearanceFormHtml(idBase) : '') +
-                '<h4>' + esc(l('Parámetros vigentes (solo lectura)')) + '</h4>' +
-                '<table class="promatic_dashboard_enhancer-ctl__table">' + paramRows + '</table>',
+                '<div id="' + idBase + '-widgets">' + this._controlsWidgetsHtml(current) + '</div>',
+            parametros: this.canEditConfig() ? this._appearanceFormHtml(idBase) : '',
+            sistema: this.isSuperAdmin() ?
+                '<h4>' + esc(l('Parámetros de sistema (solo lectura)')) + '</h4>' +
+                '<p class="promatic_dashboard_enhancer-ctl__hint">' + esc(l('Los fija Promatic; no se cambian desde esta pantalla.')) + '</p>' +
+                '<table class="promatic_dashboard_enhancer-ctl__table">' + paramRows + '</table>' : '',
             // Foto al abrir el modal: el registro no se actualiza mientras está abierto.
             errores: this.isAdminUser() || this.canEditConfig() ? this._errorLogHtml() : '',
             historial: '<div id="' + idBase + '-hist">' + esc(l('Cargando…')) + '</div>'
@@ -3714,7 +3720,7 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
         'America/Argentina/Buenos_Aires', 'America/Sao_Paulo', 'America/Mexico_City', 'UTC'],
 
     /**
-     * Formulario de parámetros básicos de la sección Apariencia (solo quien
+     * Formulario de la sección Parámetros básicos (solo quien
      * edita la config). Muestra los valores vigentes; la zona horaria es una
      * lista cerrada y el refresco lleva los límites de LIMITES.
      * @param {String} idBase prefijo de los ids del modal.
@@ -3734,6 +3740,8 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
                 esc(String(this._cfgValue('ui', 'refreshSeconds'))) + '"><span>' + lim.min + ' – ' + lim.max + '</span></div>' +
             '<div class="' + field + '"><label for="' + idBase + '-tz">' + esc(l('Zona horaria')) + '</label>' +
                 '<select id="' + idBase + '-tz">' + opts + '</select></div>' +
+            // La zona se guarda en la config, pero solo decide cómo se muestran las horas.
+            '<p class="promatic_dashboard_enhancer-ctl__hint">' + esc(l('Solo cambia cómo se muestran las horas en el dashboard. No altera las horas que guardan PILOT ni la base de datos.')) + '</p>' +
             '<div class="' + field + '"><label for="' + idBase + '-mask">' + esc(l('Enmascarar patentes')) + '</label>' +
                 '<input type="checkbox" id="' + idBase + '-mask"' + (this._cfgValue('privacy', 'maskPlates') ? ' checked' : '') + '></div>' +
             '<button type="button" class="promatic_dashboard_enhancer-ctl__btn" data-act="guardar-params">' + esc(l('Guardar parámetros')) + '</button>' +
