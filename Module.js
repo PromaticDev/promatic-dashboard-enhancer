@@ -5,8 +5,8 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
     // cambios o widget nuevo, patch por fix puntual. moduleBuild (fecha+hora)
     // lo escribe el script de publicación en cada publicación: es el cache-
     // busting del CSS y la traza en consola. No es la versión.
-    version: '0.32.3',
-    moduleBuild: '2026-11-30-1830',
+    version: '0.32.4',
+    moduleBuild: '2026-11-30-1834',
 
     statics: {
         DEBUG_STORAGE_KEY: 'promatic_dashboard_enhancer_debug',
@@ -628,12 +628,14 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
                     ]
                 },
                 {
-                    cls: 'promatic_dashboard_enhancer-export-card',
+                    id: 'promatic_dashboard_enhancer-viewcard',
+                    cls: 'promatic_dashboard_enhancer-export-card' + (this.isSuperAdmin() ? '' : ' promatic_dashboard_enhancer-viewcard--oculto'),
                     cn: [
-                        { cls: 'promatic_dashboard_enhancer-export-card__title', html: l('Vista') },
+                        { cls: 'promatic_dashboard_enhancer-export-card__title', html: l('Vista Superadmin') },
                         this.viewSwitchMarkup()
                     // Ajustes es un panel técnico (parámetros internos): solo
-                    // para el administrador. El cambio de vista queda para todos.
+                    // para el administrador. El cambio de vista es del superadmin
+                    // (la tarjeta nace oculta; syncViewSwitch la muestra).
                     ].concat(this.isAdminUser() ? [{
                         tag: 'button', type: 'button',
                         id: 'promatic_dashboard_enhancer-controls-btn',
@@ -680,7 +682,7 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
             if (vsw) {
                 e.preventDefault();
                 var view = vsw.dom.getAttribute('data-view');
-                if (view !== me.effectiveUiPreset()) {
+                if (me.isSuperAdmin() && view !== me.effectiveUiPreset()) {
                     me.setUiPresetOverride(view);
                     me.applyViewPreset();
                 }
@@ -3087,10 +3089,17 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
         { id: 'lop_tag', title: 'Vehículos que más consumen TAG', rac: 'off', lop: 'on', slot: 'map', lopKey: 'tag' }
     ],
 
-    /** Vista activa: override del navegador (modal Controles) > config.ui.preset > 'rac'. */
+    /**
+     * Vista activa: override del navegador > config.ui.preset > 'rac'. El
+     * override es una herramienta de prueba del superadmin: para los demás se
+     * ignora, así nadie se queda con una vista guardada en su navegador que ya
+     * no puede deshacer (los botones de vista solo los ve el superadmin).
+     */
     effectiveUiPreset: function () {
         var stored = null;
-        try { stored = window.localStorage && localStorage.getItem(this.UI_PRESET_STORAGE_KEY); } catch (err) { /* storage bloqueado */ }
+        if (this.isSuperAdmin()) {
+            try { stored = window.localStorage && localStorage.getItem(this.UI_PRESET_STORAGE_KEY); } catch (err) { /* storage bloqueado */ }
+        }
         if (this.UI_PRESETS.indexOf(stored) !== -1) { return stored; }
         var cfg = (this.config && this.config.ui) || this.DEFAULT_CONFIG.ui || {};
         return this.UI_PRESETS.indexOf(cfg.preset) !== -1 ? cfg.preset : 'rac';
@@ -3108,15 +3117,15 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
     /**
      * Dónde guarda «Guardar vista»: 'cuenta' (la vista por omisión de todos
      * los usuarios de la cuenta, en la config pública) o 'local' (override del
-     * navegador). Quien edita la config guarda en la cuenta; el superadmin
-     * puede pasar a 'local' con el interruptor de prueba para probar vistas
-     * sin afectar a nadie. Sin permiso de edición solo existe el override local.
-     * @param {Boolean} modoPrueba interruptor de prueba marcado (solo cuenta si es superadmin).
-     * @return {String} 'cuenta' o 'local'.
+     * navegador, con el interruptor de prueba). Cambiar la vista es solo del
+     * superadmin: el administrador únicamente muestra u oculta widgets de su
+     * tipo de vista. Para los demás devuelve null.
+     * @param {Boolean} modoPrueba interruptor de prueba marcado.
+     * @return {String|null} 'cuenta', 'local' o null si no puede cambiar la vista.
      */
     _viewSaveMode: function (modoPrueba) {
-        if (!this.canEditConfig()) { return 'local'; }
-        return this.isSuperAdmin() && modoPrueba ? 'local' : 'cuenta';
+        if (!this.isSuperAdmin()) { return null; }
+        return modoPrueba ? 'local' : 'cuenta';
     },
 
     /** Borra el override de vista del navegador (queda la de la config). */
@@ -3292,6 +3301,7 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
      */
     viewSwitchMarkup: function () {
         var current = this.effectiveUiPreset();
+        var me = this;
         var btn = function (view) {
             return {
                 tag: 'button', type: 'button', 'data-view': view,
@@ -3300,11 +3310,19 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
                 html: view.toUpperCase()
             };
         };
-        return { cls: 'promatic_dashboard_enhancer-viewswitch', cn: [btn('rac'), btn('lop')] };
+        // Un botón por vista disponible: al agregar una vista a UI_PRESETS aparece sola.
+        return { cls: 'promatic_dashboard_enhancer-viewswitch', cn: me.UI_PRESETS.map(btn) };
     },
 
-    /** Marca como activo el botón de la vista vigente (también tras Guardar en Controles). */
+    /**
+     * Marca como activo el botón de la vista vigente (también tras Guardar en
+     * Controles) y muestra la tarjeta solo al superadmin. El nivel llega con la
+     * config remota, después del primer dibujo, por eso la tarjeta nace oculta
+     * y se revela aquí. Solo presentación: la base valida cada escritura.
+     */
     syncViewSwitch: function () {
+        var card = document.getElementById('promatic_dashboard_enhancer-viewcard');
+        if (card) { card.classList[this.isSuperAdmin() ? 'remove' : 'add']('promatic_dashboard_enhancer-viewcard--oculto'); }
         var current = this.effectiveUiPreset();
         var btns = document.querySelectorAll('.promatic_dashboard_enhancer-viewswitch__btn');
         for (var i = 0; i < btns.length; i++) {
@@ -3414,10 +3432,11 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
         var nav = '', main = '';
         var contenido = {
             apariencia:
-                '<h4>' + esc(l('Vista')) + '</h4>' +
-                radio('rac', 'RAC', l('Renta de autos sueltos')) +
-                radio('lop', 'LOP', l('Administrador de flota')) +
+                // Cambiar la vista es del superadmin; el administrador solo ve y ajusta los widgets de la suya.
                 (this.isSuperAdmin() ?
+                    '<h4>' + esc(l('Vista')) + '</h4>' +
+                    radio('rac', 'RAC', l('Renta de autos sueltos')) +
+                    radio('lop', 'LOP', l('Administrador de flota')) +
                     '<div class="promatic_dashboard_enhancer-ctl__field"><label for="' + idBase + '-prueba">' + esc(l('Modo de prueba')) + '</label>' +
                     '<input type="checkbox" id="' + idBase + '-prueba"><span>' + esc(l('Guardar la vista solo en este navegador, sin cambiar la de la cuenta.')) + '</span></div>' : '') +
                 '<h4>' + esc(l('Widgets de la vista elegida')) + '</h4>' +
@@ -3494,12 +3513,15 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
             buttons: [
                 {
                     itemId: 'guardar',
+                    hidden: !this.isSuperAdmin(),
                     text: l('Guardar vista'),
                     handler: function () {
                         var checked = document.querySelector('input[name="' + idBase + '-view"]:checked');
                         var preset = checked ? checked.value : current;
                         var prueba = document.getElementById(idBase + '-prueba');
-                        if (me._viewSaveMode(!!(prueba && prueba.checked)) === 'cuenta') {
+                        var modo = me._viewSaveMode(!!(prueba && prueba.checked));
+                        if (!modo) { return; }
+                        if (modo === 'cuenta') {
                             me.saveUiPreset(preset).then(function () {
                                 me.applyViewPreset();
                                 say(l('Vista por omisión guardada para toda la cuenta.'));
@@ -3555,7 +3577,7 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
                                 n.classList[on ? 'add' : 'remove'](base);
                             });
                             // El selector de vista solo se guarda desde Apariencia.
-                            win.down('#guardar').setHidden(nb.getAttribute('data-sec') !== 'apariencia');
+                            win.down('#guardar').setHidden(!me.isSuperAdmin() || nb.getAttribute('data-sec') !== 'apariencia');
                             say('');
                             clearParams();
                             return;
@@ -12470,6 +12492,8 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
             me._rawPublica = (pub && pub.config && typeof pub.config === 'object' && me._cloneJsonSafe(pub.config, 0)) || {};
             me._configNivel = sen && sen.nivel ? sen.nivel : null;
             Store.promatic_dashboard_enhancer.Module.debugLog('config remota aplicada (nivel ' + me._configNivel + ')');
+            // El nivel recién se conoce: muestra o esconde el selector de vistas y aplica el override del superadmin.
+            if (me._activePreset && me.effectiveUiPreset() !== me._activePreset) { me.applyViewPreset(); } else { me.syncViewSwitch(); }
         }).catch(warn(''));
     },
 

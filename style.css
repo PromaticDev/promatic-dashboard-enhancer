@@ -392,8 +392,13 @@
     border-color: var(--g7);
 }
 
-/* Selector de vista RAC | LOP (tarjeta Controles): dos botones pegados, el
-   activo relleno con el mismo color que el botón primario. */
+/* Selector de vistas (tarjeta «Vista Superadmin»): botones pegados, uno por vista
+   disponible, el activo relleno con el mismo color que el botón primario. La
+   tarjeta nace oculta y solo el superadmin la ve. */
+.promatic_dashboard_enhancer-viewcard--oculto {
+    display: none;
+}
+
 .promatic_dashboard_enhancer-viewswitch {
     display: flex;
 }
@@ -415,6 +420,10 @@
 
 .promatic_dashboard_enhancer-viewswitch__btn:last-child {
     border-radius: 0 0.3125em 0.3125em 0;
+}
+
+/* Con tres o más botones, los del medio también comparten borde con el anterior. */
+.promatic_dashboard_enhancer-viewswitch__btn:not(:first-child) {
     border-left-width: 0;
 }
 
