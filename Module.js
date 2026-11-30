@@ -5,8 +5,8 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
     // cambios o widget nuevo, patch por fix puntual. moduleBuild (fecha+hora)
     // lo escribe el script de publicación en cada publicación: es el cache-
     // busting del CSS y la traza en consola. No es la versión.
-    version: '0.32.2',
-    moduleBuild: '2026-11-30-1726',
+    version: '0.32.3',
+    moduleBuild: '2026-11-30-1830',
 
     statics: {
         DEBUG_STORAGE_KEY: 'promatic_dashboard_enhancer_debug',
@@ -3105,6 +3105,42 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
         }
     },
 
+    /**
+     * Dónde guarda «Guardar vista»: 'cuenta' (la vista por omisión de todos
+     * los usuarios de la cuenta, en la config pública) o 'local' (override del
+     * navegador). Quien edita la config guarda en la cuenta; el superadmin
+     * puede pasar a 'local' con el interruptor de prueba para probar vistas
+     * sin afectar a nadie. Sin permiso de edición solo existe el override local.
+     * @param {Boolean} modoPrueba interruptor de prueba marcado (solo cuenta si es superadmin).
+     * @return {String} 'cuenta' o 'local'.
+     */
+    _viewSaveMode: function (modoPrueba) {
+        if (!this.canEditConfig()) { return 'local'; }
+        return this.isSuperAdmin() && modoPrueba ? 'local' : 'cuenta';
+    },
+
+    /** Borra el override de vista del navegador (queda la de la config). */
+    clearUiPresetOverride: function () {
+        try { if (window.localStorage) { localStorage.removeItem(this.UI_PRESET_STORAGE_KEY); } } catch (err) { /* storage bloqueado */ }
+    },
+
+    /**
+     * Guarda la vista por omisión de la cuenta (`ui.preset`). Si la base lo
+     * acepta deja la config en memoria al día (se aplica sin recargar) y borra
+     * el override local, que de lo contrario taparía lo guardado. Si falla, no
+     * cambia nada.
+     * @param {String} preset 'rac' o 'lop'.
+     * @return {Promise} se resuelve al guardar; se rechaza con el error de la base.
+     */
+    saveUiPreset: function (preset) {
+        var me = this;
+        if (this.UI_PRESETS.indexOf(preset) === -1) { return Promise.reject(new Error('vista no válida')); }
+        return this.saveConfig({ ui: { preset: preset } }).then(function () {
+            me.config.ui = Ext.apply(me.config.ui || {}, { preset: preset });
+            me.clearUiPresetOverride();
+        });
+    },
+
     VIEW_HIDDEN_CLS: 'promatic_dashboard_enhancer-widget-hidden',
 
     /** true si la config (ui.hiddenWidgets) pide ocultar la tarjeta en todas las vistas. */
@@ -3381,6 +3417,9 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
                 '<h4>' + esc(l('Vista')) + '</h4>' +
                 radio('rac', 'RAC', l('Renta de autos sueltos')) +
                 radio('lop', 'LOP', l('Administrador de flota')) +
+                (this.isSuperAdmin() ?
+                    '<div class="promatic_dashboard_enhancer-ctl__field"><label for="' + idBase + '-prueba">' + esc(l('Modo de prueba')) + '</label>' +
+                    '<input type="checkbox" id="' + idBase + '-prueba"><span>' + esc(l('Guardar la vista solo en este navegador, sin cambiar la de la cuenta.')) + '</span></div>' : '') +
                 '<h4>' + esc(l('Widgets de la vista elegida')) + '</h4>' +
                 '<div id="' + idBase + '-widgets">' + this._controlsWidgetsHtml(current) + '</div>',
             parametros: this.canEditConfig() ? this._appearanceFormHtml(idBase) : '',
@@ -3389,12 +3428,13 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
                 '<p class="promatic_dashboard_enhancer-ctl__hint">' + esc(l('Los fija Promatic; no se cambian desde esta pantalla.')) + '</p>' +
                 '<table class="promatic_dashboard_enhancer-ctl__table">' + paramRows + '</table>' +
                 '<div id="' + idBase + '-hist-config_sistema">' + esc(l('Cargando…')) + '</div>' +
-                this._factoryResetHtml() : '',
+                this._factoryResetHtml(['config_publica', 'config_sistema']) : '',
             // Reservada: la edición de carpetas y grupos llegará en una versión próxima; hoy solo su historial.
             carpetas: this.isSuperAdmin() ?
                 '<h4>' + esc(l('Carpetas y grupos')) + '</h4>' +
                 '<p class="promatic_dashboard_enhancer-ctl__hint">' + esc(l('Próximamente: aquí se configurarán las carpetas de flota y los grupos de geocercas de la cuenta.')) + '</p>' +
-                '<div id="' + idBase + '-hist-config_sensible">' + esc(l('Cargando…')) + '</div>' : '',
+                '<div id="' + idBase + '-hist-config_sensible">' + esc(l('Cargando…')) + '</div>' +
+                this._factoryResetHtml(['config_sensible']) : '',
             // Foto al abrir el modal: el registro no se actualiza mientras está abierto.
             errores: this.isAdminUser() || this.canEditConfig() ? this._errorLogHtml() : '',
             historial: '<div id="' + idBase + '-hist-config_publica">' + esc(l('Cargando…')) + '</div>'
@@ -3458,9 +3498,21 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
                     handler: function () {
                         var checked = document.querySelector('input[name="' + idBase + '-view"]:checked');
                         var preset = checked ? checked.value : current;
+                        var prueba = document.getElementById(idBase + '-prueba');
+                        if (me._viewSaveMode(!!(prueba && prueba.checked)) === 'cuenta') {
+                            me.saveUiPreset(preset).then(function () {
+                                me.applyViewPreset();
+                                say(l('Vista por omisión guardada para toda la cuenta.'));
+                            }, function (err) {
+                                say(/HTTP 400/.test(err && err.message)
+                                    ? l('La base rechazó el valor; no se cambió nada.')
+                                    : l('No se pudo guardar; no se cambió nada.'));
+                            });
+                            return;
+                        }
                         me.setUiPresetOverride(preset);
                         me.applyViewPreset();
-                        say(l('La configuración de vista pasará a gestionarse desde el Backend en una próxima versión.'));
+                        say(l('Vista guardada solo en este navegador.'));
                     }
                 },
                 { text: l('Cerrar'), handler: function () { me.closeControlsModal(); } }
@@ -3924,20 +3976,22 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
     },
 
     /**
-     * «Restaurar modo fábrica»: un botón por tipo (data-act="fabrica") que deja
+     * «Restaurar modo fábrica»: un botón por tipo pedido (data-act="fabrica") que deja
      * esa configuración sin ajustes (versión 0, vuelve a config.json) y borra lo
      * personalizado (logo, rotación). Es distinto de volver a una versión
      * anterior y solo lo hace el superadmin: para los demás devuelve ''. La
      * base lo exige igual.
+     * @param {String[]} kinds tipos de configuración cuyos botones se dibujan;
+     *     cada pestaña pide solo los que administra.
      * @return {String} HTML escapado.
      */
-    _factoryResetHtml: function () {
+    _factoryResetHtml: function (kinds) {
         if (!this.isSuperAdmin()) { return ''; }
         var esc = Ext.String.htmlEncode, btn = 'promatic_dashboard_enhancer-ctl__btn';
         var out = '<h4>' + esc(l('Restaurar modo fábrica')) + '</h4>' +
             '<p class="promatic_dashboard_enhancer-ctl__hint">' +
             esc(l('Deja la configuración sin ajustes y borra lo personalizado (logo, rotación y demás). No es lo mismo que volver a una versión anterior; queda en el historial.')) + '</p>';
-        Object.keys(this.HIST_TITULOS).forEach(function (kind) {
+        (kinds || Object.keys(this.HIST_TITULOS)).forEach(function (kind) {
             out += '<button type="button" class="' + btn + ' ' + btn + '--danger" data-act="fabrica" data-kind="' + esc(kind) + '">' +
                 esc(l(this.HIST_TITULOS[kind])) + '</button> ';
         }, this);
