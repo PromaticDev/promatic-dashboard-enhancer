@@ -5,8 +5,8 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
     // cambios o widget nuevo, patch por fix puntual. moduleBuild (fecha+hora)
     // lo escribe el script de publicación en cada publicación: es el cache-
     // busting del CSS y la traza en consola. No es la versión.
-    version: '0.33.2',
-    moduleBuild: '2026-12-01-1619',
+    version: '0.34.0',
+    moduleBuild: '2026-12-01-1641',
 
     statics: {
         DEBUG_STORAGE_KEY: 'promatic_dashboard_enhancer_debug',
@@ -64,7 +64,11 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
         // que no es de motor (voltaje, combustible) está marcado, y no incluye el valor
         // inicial que suma la ficha de PILOT. faultsMaxObjects: tope de objetos en la
         // única consulta de fallas.
-        industrial: { motohoursTagIds: [17344], motohoursTagDivisor: 60, motohoursDivisor: 3600, faultsMaxObjects: 50 },
+        // engineTempTagIds: tag del nodo con la temperatura del motor en °C (el id cambia
+        // según el modelo de GPS); engineTempWarn y engineTempAlert: °C desde los que se
+        // marca aviso y alerta (valores supuestos de un motor diésel, ajustables).
+        industrial: { motohoursTagIds: [17344], motohoursTagDivisor: 60, motohoursDivisor: 3600, faultsMaxObjects: 50,
+            engineTempTagIds: [17342], engineTempWarn: 100, engineTempAlert: 110 },
         // Vista activa del panel: 'rac' (renta de autos sueltos) o 'lop'
         // (administrador de flota). Un override en localStorage (modal
         // "Controles") gana sobre este valor.
@@ -2640,6 +2644,12 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
                     noFooter: true,
                     skeleton: 'stats'
                 }),
+                this.cardMarkup('ind_temperatura', {
+                    title: l('Temperatura del motor'),
+                    hint: l('Última temperatura del motor que informó cada máquina que tiene ese sensor, con la hora de esa lectura. Un valor puede ser de la última vez que trabajó el equipo.'),
+                    noFooter: true,
+                    skeleton: 'stats'
+                }),
                 this.cardMarkup('ind_fallas', {
                     title: l('Códigos de falla'),
                     hint: l('Fallas (DTC) que informa el computador de cada máquina: si hay alguna activa y cuántas, según la última lectura de las últimas 24 horas. Solo aparecen las máquinas con ese sensor.'),
@@ -3108,6 +3118,7 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
         // Vista IND (industrial: máquinas, torres y generadores). Un widget sin
         // `ind` no se muestra en ella. Los dos de abajo solo existen en IND.
         { id: 'ind_horometro', title: 'Horómetro', rac: 'off', lop: 'off', ind: 'on' },
+        { id: 'ind_temperatura', title: 'Temperatura del motor', rac: 'off', lop: 'off', ind: 'on' },
         { id: 'ind_fallas', title: 'Códigos de falla', rac: 'off', lop: 'off', ind: 'on' },
         { id: 'top5km', title: 'Vehículos con Exceso de Kilometraje', rac: 'on', lop: 'off' },
         { id: 'violations', title: 'Tendencia de Infracciones de Manejo', rac: 'on', lop: 'off' },
@@ -3321,6 +3332,41 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
     },
 
     /**
+     * Pinta la card Temperatura del motor: una fila por objeto con el tag, del
+     * árbol en memoria (sin consulta). El valor es el último que informó el
+     * equipo, aunque lleve días apagado, por eso se muestra la hora del nodo.
+     * @param {Object[]} records nodos del árbol dentro del alcance.
+     */
+    _paintIndTemperatura: function (records) {
+        if (this.effectiveUiPreset() !== 'ind' || !Ext.get('promatic_dashboard_enhancer-card-body-ind_temperatura')) { return; }
+        var esc = Ext.String.htmlEncode;
+        var tagIds = this._indCfg('engineTempTagIds') || [];
+        var warn = Number(this._indCfg('engineTempWarn')), alertT = Number(this._indCfg('engineTempAlert'));
+        var rows = [];
+        for (var i = 0; i < records.length; i++) {
+            var r = records[i];
+            if (!r.get('agentid')) { continue; }
+            var t = null;
+            for (var k = 0; k < tagIds.length && t === null; k++) { t = this._tagNum(r, tagIds[k]); }
+            if (t !== null) { rows.push({ name: r.get('name'), temp: t, ts: Number(r.get('ts')) || 0 }); }
+        }
+        if (!rows.length) {
+            this.updateCardBody('ind_temperatura', this._indMsg(l('Ninguna máquina informa temperatura del motor.')), 0, true);
+            return;
+        }
+        rows.sort(function (a, b) { return b.temp - a.temp; });
+        var html = '<table class="promatic_dashboard_enhancer-ind-table"><thead><tr><th>' + esc(l('Máquina')) + '</th><th>' + esc(l('Temperatura')) +
+            '</th><th>' + esc(l('Última lectura')) + '</th></tr></thead><tbody>';
+        for (var j = 0; j < rows.length; j++) {
+            var nivel = rows[j].temp >= alertT ? 'mal' : (rows[j].temp >= warn ? 'aviso' : 'ok');
+            html += '<tr><td>' + esc(String(rows[j].name || '')) + '</td><td><span class="promatic_dashboard_enhancer-ind-chip promatic_dashboard_enhancer-ind-chip--' +
+                nivel + '">' + esc((Math.round(rows[j].temp * 10) / 10).toLocaleString('es-CL') + ' °C') + '</span></td><td>' +
+                esc(rows[j].ts ? Ext.Date.format(new Date(rows[j].ts * 1000), 'd/m H:i') : '—') + '</td></tr>';
+        }
+        this.updateCardBody('ind_temperatura', html + '</tbody></table>', 0, true);
+    },
+
+    /**
      * Códigos de falla: UNA consulta de sensores (report_type=15, últimas 24 h)
      * con los objetos del alcance. Se quedan las máquinas que traen los sensores
      * «DTC» (indicador 0/1) o «Código DTC» (cantidad de fallas activas); un último
@@ -3440,7 +3486,9 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
             // ocultan siempre; VIEW_HIDDEN_CLS no sirve porque
             // syncHiddenWidgets la quita al aplicar la vista.
             if (w.rac === 'off' && w.lop === 'off') {
-                return ind ? ' promatic_dashboard_enhancer-only-ind' : ' promatic_dashboard_enhancer-only-rac promatic_dashboard_enhancer-only-lop';
+                if (ind) { return ' promatic_dashboard_enhancer-only-ind'; }
+                // hide-ind también: IND no oculta only-lop, así que sin ella una card retirada se vería.
+                return ' promatic_dashboard_enhancer-only-rac promatic_dashboard_enhancer-only-lop promatic_dashboard_enhancer-hide-ind';
             }
             var cls = ind ? '' : ' promatic_dashboard_enhancer-hide-ind';
             if (w.lop === 'off') { cls += ' promatic_dashboard_enhancer-only-rac'; }
@@ -3633,6 +3681,7 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
         if (this.isSuperAdmin()) {
             out.push({ id: 'sistema', title: l('Parámetros de sistema') });
             out.push({ id: 'carpetas', title: l('Carpetas y grupos') });
+            out.push({ id: 'vistas', title: l('Configuración de vistas') });
         }
         if (edita) { out.push({ id: 'historial', title: l('Historial') }); }
         if (edita || this.isAdminUser()) { out.push({ id: 'errores', title: l('Errores') }); }
@@ -3693,6 +3742,15 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
                 '<p class="promatic_dashboard_enhancer-ctl__hint">' + esc(l('Próximamente: aquí se configurarán las carpetas de flota y los grupos de geocercas de la cuenta.')) + '</p>' +
                 '<div id="' + idBase + '-hist-config_sensible">' + esc(l('Cargando…')) + '</div>' +
                 this._factoryResetHtml(['config_sensible']) : '',
+            // Plantillas de perfil: qué widgets trae cada vista base al aplicarla a una cuenta. No cambia las cuentas que ya la aplicaron.
+            vistas: this.isSuperAdmin() ?
+                '<h4>' + esc(l('Configuración de vistas')) + '</h4>' +
+                '<p class="promatic_dashboard_enhancer-ctl__hint">' + esc(l('Elige un perfil y marca los widgets que trae. Solo cambia la plantilla: las cuentas que ya la aplicaron no se modifican (para eso, Apariencia).')) + '</p>' +
+                '<div class="promatic_dashboard_enhancer-ctl__field"><label for="' + idBase + '-vperfil">' + esc(l('Perfil')) + '</label>' +
+                    '<select id="' + idBase + '-vperfil"><option>' + esc(l('Cargando…')) + '</option></select><span id="' + idBase + '-vvista"></span></div>' +
+                '<div id="' + idBase + '-vlist"></div>' +
+                '<button type="button" class="promatic_dashboard_enhancer-ctl__btn" data-act="guardar-vista">' + esc(l('Guardar perfil')) + '</button>' +
+                '<div id="' + idBase + '-msg-vistas" class="promatic_dashboard_enhancer-ctl__msg" role="status"></div>' : '',
             // Foto al abrir el modal: el registro no se actualiza mientras está abierto.
             errores: this.isAdminUser() || this.canEditConfig() ? this._errorLogHtml() : '',
             historial: '<div id="' + idBase + '-hist-config_publica">' + esc(l('Cargando…')) + '</div>'
@@ -3728,6 +3786,41 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
                 if (f) { f.classList.remove('promatic_dashboard_enhancer-ctl__field--invalid'); }
             });
             sayParams('', false);
+        };
+        // Configuración de vistas: las plantillas se leen al abrir y se guardan una a una.
+        var vistas = { rows: [] };
+        var sayVistas = function (text, isError) {
+            var el = document.getElementById(idBase + '-msg-vistas');
+            if (!el) { return; }
+            el.textContent = text;
+            el.classList[isError ? 'add' : 'remove']('promatic_dashboard_enhancer-ctl__msg--error');
+        };
+        var perfilElegido = function () {
+            var sel = document.getElementById(idBase + '-vperfil');
+            return sel ? vistas.rows.filter(function (r) { return r.nombre === sel.value; })[0] : null;
+        };
+        var pintarVista = function () {
+            var box = document.getElementById(idBase + '-vlist');
+            var tag = document.getElementById(idBase + '-vvista');
+            var p = perfilElegido();
+            if (box) { box.innerHTML = p ? me._vistaChecklistHtml(p) : ''; }
+            if (tag) { tag.textContent = p ? l('Vista') + ' ' + String(p.vista).toUpperCase() : ''; }
+        };
+        var cargarVistas = function () {
+            var sel = document.getElementById(idBase + '-vperfil');
+            if (!sel) { return; }
+            me.listProfiles().then(function (rows) {
+                vistas.rows = Array.isArray(rows) ? rows : [];
+                sel.innerHTML = vistas.rows.map(function (r) {
+                    return '<option value="' + esc(r.nombre) + '">' + esc(r.nombre) + '</option>';
+                }).join('');
+                pintarVista();
+            }, function (err) {
+                sel.innerHTML = '';
+                sayVistas(/HTTP 404/.test(err && err.message)
+                    ? l('La base aún no tiene las funciones del editor de perfiles.')
+                    : l('No se pudieron leer los perfiles.'), true);
+            });
         };
         var confirmRestore = function (title, text, kind, version) {
             Ext.Msg.confirm(title, text, function (btn) {
@@ -3795,6 +3888,7 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
                             });
                         });
                     }
+                    cargarVistas();
                     // Editar un campo marcado como inválido quita la marca.
                     var onEdit = function (e) {
                         if (e.getTarget('.promatic_dashboard_enhancer-ctl__field')) { clearParams(); }
@@ -3802,6 +3896,7 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
                     win.getEl().on('input', onEdit);
                     win.getEl().on('change', onEdit);
                     win.getEl().on('change', function (e) {
+                        if (e.getTarget('#' + idBase + '-vperfil')) { sayVistas('', false); pintarVista(); return; }
                         var t = e.getTarget('input[name="' + idBase + '-view"]');
                         var box = document.getElementById(idBase + '-widgets');
                         if (t && box) { box.innerHTML = me._controlsWidgetsHtml(t.value); }
@@ -3842,6 +3937,20 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
                             }, function (err) {
                                 sayParams(/HTTP 400/.test(err && err.message)
                                     ? l('La base rechazó el valor (fuera de rango o no permitido); no se cambió nada.')
+                                    : l('No se pudo guardar; no se cambió nada.'), true);
+                            });
+                        } else if (act.getAttribute('data-act') === 'guardar-vista') {
+                            var perfil = perfilElegido();
+                            var marcados = [].map.call(document.querySelectorAll('#' + idBase + '-vlist input[data-w]:checked'), function (c) { return c.getAttribute('data-w'); });
+                            if (!perfil) { return; }
+                            if (!marcados.length) { sayVistas(l('Marca al menos un widget.'), true); return; }
+                            me.saveProfileWidgets(perfil.nombre, marcados).then(function (res) {
+                                perfil.widgets = (res && res.widgets) || marcados;
+                                pintarVista();
+                                sayVistas(l('Perfil guardado. Lo usarán las cuentas a las que se aplique desde ahora.'), false);
+                            }, function (err) {
+                                sayVistas(/HTTP 400/.test(err && err.message)
+                                    ? l('La base rechazó la lista; no se cambió nada.')
                                     : l('No se pudo guardar; no se cambió nada.'), true);
                             });
                         } else if (act.getAttribute('data-act') === 'volver') {
@@ -4168,6 +4277,50 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
     /** Versiones guardadas de la config de la cuenta (solo metadatos), de la más nueva a la más antigua. */
     listConfigHistory: function () {
         return this._rpc('listar_historial_cuenta', Ext.apply({ p_hashes: this._editHashes || [] }, this._targetAccount()));
+    },
+
+    /** Plantillas de perfil (solo superadmin; la base lo exige con el token). */
+    listProfiles: function () {
+        return this._rpc('pde_listar_perfiles', { p_hashes: this._editHashes || [] });
+    },
+
+    /** Guarda los widgets de una plantilla; no toca las cuentas que ya la aplicaron. */
+    saveProfileWidgets: function (perfil, widgets) {
+        return this._rpc('pde_guardar_perfil_widgets', { p_hashes: this._editHashes || [], p_perfil: perfil, p_widgets: widgets });
+    },
+
+    /** Widgets que una vista puede mostrar según el código (VIEW_WIDGETS): los activos y los «en desarrollo». */
+    _widgetsDeVista: function (vista) {
+        return this.VIEW_WIDGETS.filter(function (w) { return w[vista] && w[vista] !== 'off'; });
+    },
+
+    /**
+     * Lista de casillas de una plantilla: solo los widgets que su vista admite
+     * (un widget de LOP no puede entrar a Industrial). Si la plantilla trae uno
+     * que la vista no admite, se muestra marcado y rotulado para poder quitarlo.
+     * @param {Object} perfil { nombre, vista, widgets }.
+     */
+    _vistaChecklistHtml: function (perfil) {
+        var esc = Ext.String.htmlEncode;
+        var marcados = perfil.widgets || [];
+        var fila = function (id, titulo, on, nota) {
+            return '<label class="promatic_dashboard_enhancer-ctl__opt"><input type="checkbox" data-w="' + esc(id) + '"' + (on ? ' checked' : '') + '> ' +
+                '<b>' + esc(titulo) + '</b>' + (nota ? '<span>' + esc(nota) + '</span>' : '') + '</label>';
+        };
+        var admitidos = this._widgetsDeVista(perfil.vista);
+        var ids = {};
+        var out = '';
+        admitidos.forEach(function (w) {
+            ids[w.id] = true;
+            out += fila(w.id, l(w.title), marcados.indexOf(w.id) !== -1, w[perfil.vista] === 'dev' ? l('En desarrollo') : '');
+        });
+        var me = this;
+        marcados.forEach(function (id) {
+            if (ids[id]) { return; }
+            var def = me.VIEW_WIDGETS.filter(function (w) { return w.id === id; })[0];
+            out += fila(id, def ? l(def.title) : id, true, l('No corresponde a esta vista'));
+        });
+        return out;
     },
 
     /** Crea una versión nueva con el contenido de `version` (0 = sin ajustes, vuelve a config.json). */
@@ -4698,6 +4851,7 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
 
         var records = this.getScopedFleetRecords(onlineTree);
         this._paintIndHorometro(records);
+        this._paintIndTemperatura(records);
 
         // fleet.scope 'pilot-selection' sin hojas marcadas en el panel
         // "Principal": estado vacío explícito en vez de números en 0.

@@ -2079,6 +2079,7 @@ a.promatic_dashboard_enhancer-rank-row:hover .promatic_dashboard_enhancer-chev {
 
 .promatic_dashboard_enhancer-ind-chip--ok { background: var(--status-ok); }
 .promatic_dashboard_enhancer-ind-chip--mal { background: var(--status-danger); }
+.promatic_dashboard_enhancer-ind-chip--aviso { background: var(--status-warn); }
 
 /* Placeholder de un widget de LOP aún no construido. */
 .promatic_dashboard_enhancer-wip {
