@@ -5,8 +5,8 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
     // cambios o widget nuevo, patch por fix puntual. moduleBuild (fecha+hora)
     // lo escribe el script de publicación en cada publicación: es el cache-
     // busting del CSS y la traza en consola. No es la versión.
-    version: '0.32.4',
-    moduleBuild: '2026-11-30-1834',
+    version: '0.33.0',
+    moduleBuild: '2026-12-01-1543',
 
     statics: {
         DEBUG_STORAGE_KEY: 'promatic_dashboard_enhancer_debug',
@@ -54,6 +54,16 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
         // petición es su tamaño, no el total de la flota, así que una flota
         // mayor se consulta en bloques de este tamaño (máximo en LIMITES).
         fleet: { scope: 'all', maxVehicles: 1500, requestChunkSize: 400 },
+        // Vista IND. Horómetro: por defecto el que acumula PILOT con el sensor de
+        // ignición del equipo (current_motohours, en segundos: motohoursDivisor 3600
+        // lo pasa a horas), que existe en todo tipo de máquina y cuenta desde que se
+        // instaló el GPS. motohoursTagIds: ids de tag del nodo que traen el horómetro
+        // del computador del equipo; si se llenan, mandan sobre el de PILOT. Quedan
+        // vacíos porque el sensor de la máquina medida lee TimeRunMILOn (tiempo con la
+        // luz de falla encendida en OBD), que puede no ser horas de motor; el id del
+        // tag cambia según el modelo de GPS. faultsMaxObjects: tope de objetos en la
+        // única consulta de fallas.
+        industrial: { motohoursTagIds: [], motohoursDivisor: 3600, faultsMaxObjects: 50 },
         // Vista activa del panel: 'rac' (renta de autos sueltos) o 'lop'
         // (administrador de flota). Un override en localStorage (modal
         // "Controles") gana sobre este valor.
@@ -214,7 +224,7 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
     // en DEFAULT_CONFIG (sus valores por defecto viven en su propio lector).
     // Al agregar una sección nueva hay que sumarla acá.
     CONFIG_SECTIONS: ['top5km', 'fleet', 'ui', 'clock', 'ecoScore', 'borderAlert', 'violations',
-        'branches', 'privacy', 'hotspots', 'fuel', 'lop', 'branding', 'sistema', 'remoteConfig'],
+        'branches', 'privacy', 'hotspots', 'fuel', 'lop', 'branding', 'sistema', 'remoteConfig', 'industrial'],
 
     // Claves que, copiadas con Ext.apply o una asignación, alcanzarían el
     // prototipo de un objeto (o propiedades de Object) en vez de un dato.
@@ -354,7 +364,7 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
             id: 'promatic_dashboard_enhancer-panel-root',
             // La clase de vista inicial evita el parpadeo de la vista equivocada
             // antes del primer applyViewPreset.
-            cls: 'promatic_dashboard_enhancer-panel' + (this.effectiveUiPreset() === 'lop' ? ' ' + this.VIEW_LOP_CLS : ''),
+            cls: 'promatic_dashboard_enhancer-panel' + this._viewRootCls(this.effectiveUiPreset()),
             // El cuerpo del panel de Ext trae su propio fondo y tapa el del
             // contenedor; con esta clase el CSS lo deja transparente cuando hay
             // fondo configurado (ver applyPanelBackground).
@@ -2623,6 +2633,18 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
                     noFooter: true,
                     skeleton: 'donut'
                 }),
+                this.cardMarkup('ind_horometro', {
+                    title: l('Horómetro'),
+                    hint: l('Horas de motor de cada máquina que acumula PILOT con el sensor de ignición, desde que se instaló el GPS. Si la cuenta configura el horómetro del computador del equipo (ECU), se muestra ese.'),
+                    noFooter: true,
+                    skeleton: 'stats'
+                }),
+                this.cardMarkup('ind_fallas', {
+                    title: l('Códigos de falla'),
+                    hint: l('Fallas (DTC) que informa el computador de cada máquina: si hay alguna activa y cuántas, según la última lectura de las últimas 24 horas. Solo aparecen las máquinas con ese sensor.'),
+                    noFooter: true,
+                    skeleton: 'stats'
+                }),
                 this.cardMarkup('violations', {
                     title: l('Tendencia de Infracciones de Manejo'),
                     hint: l('Infracciones de manejo por categoría (velocidad, aceleración, frenado, ralentí, giro, cinturón) sumadas en la ventana configurada. Fuente: reports.php report_type=114.'),
@@ -2834,7 +2856,7 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
             { card: 'violations', skel: 'stats', run: function () { me.loadViolationsTrend(); } }
         ];
         // El mapa de Hotspots solo existe (y vale la pena consultarlo) en RAC.
-        if (this._hotspotsPanel && this._activePreset !== 'lop') {
+        if (this._hotspotsPanel && this._activePreset === 'rac') {
             heavy.push({ card: null, run: function () { me.loadFleetHeatmap(); } });
         }
         // Los widgets LOP encadenan sus propios reportes pesados en serie y
@@ -2842,6 +2864,11 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
         // para no competir con los de arriba.
         if (this._activePreset === 'lop') {
             heavy.push({ card: null, run: function () { me.loadLopWidgets(true); } });
+        }
+
+        if (this._activePreset === 'ind') {
+            heavy = this._heavyForIndView(heavy);
+            heavy.push({ card: 'ind_fallas', run: function () { me.loadIndFallas(); } });
         }
 
         this._runHeavySteps(heavy, function () {
@@ -2932,6 +2959,7 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
             { card: 'top5km', run: function () { me.loadTop5KmData(); } },
             { card: 'violations', run: function () { me.loadViolationsTrend(); } }
         ];
+        if (this.effectiveUiPreset() === 'ind') { heavy = this._heavyForIndView(heavy); }
         this._runHeavySteps(heavy, function () {
             me._startupDone = true;
             // Cubre el caso de que el mapa se haya montado después de su paso.
@@ -3052,8 +3080,15 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
     // ---- Vistas (RAC / LOP) y modal "Controles" -------------------------
 
     UI_PRESET_STORAGE_KEY: 'promatic_dashboard_enhancer_ui_preset',
-    UI_PRESETS: ['rac', 'lop'],
+    UI_PRESETS: ['rac', 'lop', 'ind'],
     VIEW_LOP_CLS: 'promatic_dashboard_enhancer-view-lop',
+    VIEW_IND_CLS: 'promatic_dashboard_enhancer-view-ind',
+
+    /** Clase del panel raíz para una vista; RAC es la base y no lleva clase. */
+    _viewRootCls: function (preset) {
+        if (preset === 'lop') { return ' ' + this.VIEW_LOP_CLS; }
+        return preset === 'ind' ? ' ' + this.VIEW_IND_CLS : '';
+    },
 
     /**
      * Fuente única de qué widget se muestra en cada vista. Estados por vista:
@@ -3065,10 +3100,14 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
      */
     VIEW_WIDGETS: [
         { id: 'alertas_generales', title: 'Alertas Generales', rac: 'on', lop: 'on' },
-        { id: 'gps_signal', title: 'Vehículos Sin Señal GPS', rac: 'on', lop: 'on' },
-        { id: 'flota', title: 'Estado de Flota', rac: 'on', lop: 'on' },
+        { id: 'gps_signal', title: 'Vehículos Sin Señal GPS', rac: 'on', lop: 'on', ind: 'on' },
+        { id: 'flota', title: 'Estado de Flota', rac: 'on', lop: 'on', ind: 'on' },
         { id: 'eco_score', title: 'Safety Score (ECO)', rac: 'on', lop: 'on' },
-        { id: 'fleet_map', title: 'Ubicación Global de la Flota', rac: 'off', lop: 'on' },
+        { id: 'fleet_map', title: 'Ubicación Global de la Flota', rac: 'off', lop: 'on', ind: 'on' },
+        // Vista IND (industrial: máquinas, torres y generadores). Un widget sin
+        // `ind` no se muestra en ella. Los dos de abajo solo existen en IND.
+        { id: 'ind_horometro', title: 'Horómetro', rac: 'off', lop: 'off', ind: 'on' },
+        { id: 'ind_fallas', title: 'Códigos de falla', rac: 'off', lop: 'off', ind: 'on' },
         { id: 'top5km', title: 'Vehículos con Exceso de Kilometraje', rac: 'on', lop: 'off' },
         { id: 'violations', title: 'Tendencia de Infracciones de Manejo', rac: 'on', lop: 'off' },
         { id: 'hotspots', title: 'Hotspots de Pérdida de Conexión', rac: 'on', lop: 'off' },
@@ -3220,20 +3259,202 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
         }
     },
 
-    /** Clase que oculta la card en la vista donde su estado es 'off'. */
+    // ---- Vista IND: horómetro y códigos de falla -----------------------
+
+    /** Valor numérico de un tag del nodo (puede venir como {value}); null si falta. */
+    _tagNum: function (rec, id) {
+        var v = rec.get('tag' + id);
+        if (v && typeof v === 'object') { v = v.value; }
+        if (v === null || v === undefined || v === '') { return null; }
+        var n = Number(v);
+        return isFinite(n) ? n : null;
+    },
+
+    /**
+     * Pinta la card Horómetro con una fila por objeto. Sale del árbol Online en
+     * memoria (sin consulta): el tag del ECU manda sobre current_motohours.
+     * @param {Object[]} records nodos del árbol dentro del alcance.
+     */
+    _paintIndHorometro: function (records) {
+        if (this.effectiveUiPreset() !== 'ind' || !Ext.get('promatic_dashboard_enhancer-card-body-ind_horometro')) { return; }
+        var esc = Ext.String.htmlEncode;
+        var tagIds = this._cfgValue('industrial', 'motohoursTagIds') || [];
+        var divisor = Number(this._cfgValue('industrial', 'motohoursDivisor')) || 1;
+        var rows = [];
+        for (var i = 0; i < records.length; i++) {
+            var r = records[i];
+            if (!r.get('agentid')) { continue; }
+            var hours = null, src = '';
+            for (var k = 0; k < tagIds.length && hours === null; k++) {
+                hours = this._tagNum(r, tagIds[k]);
+                if (hours !== null) { src = 'ECU'; }
+            }
+            if (hours === null) {
+                var m = Number(r.get('current_motohours'));
+                if (isFinite(m) && m > 0) { hours = m / divisor; src = 'PILOT'; }
+            }
+            rows.push({ name: r.get('name'), hours: hours, src: src });
+        }
+        // Con horas primero, de más a menos; los sin dato al final.
+        rows.sort(function (a, b) {
+            if (a.hours === null && b.hours === null) { return 0; }
+            if (a.hours === null) { return 1; }
+            if (b.hours === null) { return -1; }
+            return b.hours - a.hours;
+        });
+        var html = '<table class="promatic_dashboard_enhancer-ind-table"><thead><tr><th>' + esc(l('Máquina')) + '</th><th>' + esc(l('Horas')) +
+            '</th><th>' + esc(l('Fuente')) + '</th></tr></thead><tbody>';
+        for (var j = 0; j < rows.length; j++) {
+            var h = rows[j].hours;
+            html += '<tr><td>' + esc(String(rows[j].name || '')) + '</td><td>' +
+                (h === null ? '—' : esc(h.toLocaleString('es-CL', { maximumFractionDigits: 1 }))) + '</td><td>' + esc(rows[j].src || l('Sin dato')) + '</td></tr>';
+        }
+        this.updateCardBody('ind_horometro', html + '</tbody></table>', 0, true);
+    },
+
+    /**
+     * Códigos de falla: UNA consulta de sensores (report_type=15, últimas 24 h)
+     * con los objetos del alcance. Se quedan las máquinas que traen los sensores
+     * «DTC» (indicador 0/1) o «Código DTC» (cantidad de fallas activas); un último
+     * valor distinto de 0 es una falla activa. El código mismo no viene en sensores.
+     * No reintenta tras un 401 o 403 en la sesión.
+     */
+    loadIndFallas: function () {
+        var me = this;
+        if (this._indFallasBusy || this._indFallasBlocked) { return; }
+        var tree = this.getOnlineTree();
+        if (!tree || !Ext.get('promatic_dashboard_enhancer-card-body-ind_fallas')) { return; }
+        var max = Number(this._cfgValue('industrial', 'faultsMaxObjects')) || 50;
+        var ids = [];
+        var recs = this.getScopedFleetRecords(tree);
+        for (var i = 0; i < recs.length && ids.length < max; i++) {
+            if (recs[i].get('agentid')) { ids.push(recs[i].get('agentid')); }
+        }
+        if (!ids.length) { this.updateCardBody('ind_fallas', this._indMsg(l('Sin objetos en el alcance.')), 0, true); return; }
+        this._indFallasBusy = true;
+        var stop = new Date(), start = new Date(stop.getTime() - 86400000);
+        var limitMs = this._sys('timeoutsMs.fleet', 45000);
+        var ctrl = new AbortController();
+        var to = setTimeout(function () { ctrl.abort(); }, limitMs);
+        fetch('/backend/ax/reports.php', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: this.buildReportBody(15, ids.join(','), start, stop).replace(/group=\d+/, 'group=1'),
+            signal: ctrl.signal
+        })
+            .then(function (resp) {
+                if (resp.status === 401 || resp.status === 403) { me._indFallasBlocked = true; }
+                if (!resp.ok) { throw new Error('HTTP ' + resp.status); }
+                return resp.json();
+            })
+            .catch(function (err) { throw me._tagTimeout(err, limitMs); })
+            .then(function (json) { me._paintIndFallas(me._parseIndFallas(json)); })
+            .catch(function (err) {
+                me.widgetErrorCode('IND-FALLAS', err);
+                me.updateCardBody('ind_fallas', me._indMsg(me._indFallasBlocked ?
+                    l('Sin acceso al informe de sensores.') : l('No se pudo leer. Se reintenta en el próximo refresco.')), 0, true);
+            })
+            .then(function () { clearTimeout(to); me._indFallasBusy = false; });
+    },
+
+    /**
+     * Último valor de los sensores DTC por objeto, del informe 15 (rango > nombre
+     * del objeto > { sensors: { "<sensor>:...": [[ts, valor], ...] } }). En los
+     * equipos medidos «DTC» es un indicador 0/1 y «Código DTC» la cantidad de
+     * fallas activas (campo DTC_num); el código mismo (SPN/FMI) no viene en
+     * ningún sensor.
+     * @return {Object} nombre del objeto -> { flag, count, ts }.
+     */
+    _parseIndFallas: function (json) {
+        var data = (json && json.data) || {};
+        var out = {};
+        Object.keys(data).forEach(function (rango) {
+            var porObjeto = data[rango] || {};
+            Object.keys(porObjeto).forEach(function (obj) {
+                var sensors = (porObjeto[obj] || {}).sensors || {};
+                Object.keys(sensors).forEach(function (key) {
+                    var base = key.split(':')[0].replace(/^\s+|\s+$/g, '');
+                    var esIndicador = /^DTC$/i.test(base);
+                    var esCantidad = /^C[oó]digo DTC$/i.test(base);
+                    var lecturas = sensors[key] || [];
+                    if ((!esIndicador && !esCantidad) || !lecturas.length) { return; }
+                    var ult = lecturas[lecturas.length - 1];
+                    var o = out[obj] = out[obj] || {};
+                    o[esCantidad ? 'count' : 'flag'] = Number(ult[1]);
+                    o.ts = Math.max(o.ts || 0, Number(ult[0]));
+                });
+            });
+        });
+        return out;
+    },
+
+    _indMsg: function (texto) {
+        return '<div class="promatic_dashboard_enhancer-wip">' + Ext.String.htmlEncode(texto) + '</div>';
+    },
+
+    _paintIndFallas: function (porObjeto) {
+        var esc = Ext.String.htmlEncode;
+        var nombres = Object.keys(porObjeto);
+        if (!nombres.length) {
+            this.updateCardBody('ind_fallas', this._indMsg(l('Ninguna máquina informa códigos de falla en las últimas 24 horas.')), 0, true);
+            return;
+        }
+        // Con falla activa primero.
+        var activa = function (o) { return (o.count > 0) || (o.flag > 0); };
+        nombres.sort(function (a, b) { return (activa(porObjeto[b]) ? 1 : 0) - (activa(porObjeto[a]) ? 1 : 0); });
+        var html = '<table class="promatic_dashboard_enhancer-ind-table"><thead><tr><th>' + esc(l('Máquina')) + '</th><th>' + esc(l('Estado')) +
+            '</th><th>' + esc(l('Última lectura')) + '</th></tr></thead><tbody>';
+        for (var i = 0; i < nombres.length; i++) {
+            var o = porObjeto[nombres[i]];
+            var mal = activa(o);
+            var detalle = mal ? (o.count > 0 ? o.count + ' ' + l('activas') : l('Con falla')) : l('Sin fallas');
+            html += '<tr><td>' + esc(nombres[i]) + '</td><td><span class="promatic_dashboard_enhancer-ind-chip promatic_dashboard_enhancer-ind-chip--' +
+                (mal ? 'mal' : 'ok') + '">' + esc(detalle) + '</span></td><td>' +
+                esc(o.ts ? Ext.Date.format(new Date(o.ts * 1000), 'd/m H:i') : '—') + '</td></tr>';
+        }
+        this.updateCardBody('ind_fallas', html + '</tbody></table>', 0, true);
+    },
+
+    /**
+     * Clases que ocultan la card en las vistas donde no va. RAC y LOP usan
+     * only-rac / only-lop; IND usa hide-ind (cualquier widget sin ind:'on') y
+     * only-ind para los que solo existen en IND. En IND (que parte de la base
+     * de RAC) una card only-lop con ind:'on' se ve: el CSS la excluye.
+     */
     viewVisibilityCls: function (cardId) {
         if (this.isWidgetHidden(cardId)) { return ' ' + this.VIEW_HIDDEN_CLS; }
         for (var i = 0; i < this.VIEW_WIDGETS.length; i++) {
             var w = this.VIEW_WIDGETS[i];
             if (w.id !== cardId) { continue; }
-            // 'off' en ambas vistas = card retirada. Las dos clases juntas la
+            var ind = w.ind === 'on';
+            // 'off' en todas las vistas = card retirada. Las clases juntas la
             // ocultan siempre; VIEW_HIDDEN_CLS no sirve porque
             // syncHiddenWidgets la quita al aplicar la vista.
-            if (w.rac === 'off' && w.lop === 'off') { return ' promatic_dashboard_enhancer-only-rac promatic_dashboard_enhancer-only-lop'; }
-            if (w.lop === 'off') { return ' promatic_dashboard_enhancer-only-rac'; }
-            if (w.rac === 'off') { return ' promatic_dashboard_enhancer-only-lop'; }
+            if (w.rac === 'off' && w.lop === 'off') {
+                return ind ? ' promatic_dashboard_enhancer-only-ind' : ' promatic_dashboard_enhancer-only-rac promatic_dashboard_enhancer-only-lop';
+            }
+            var cls = ind ? '' : ' promatic_dashboard_enhancer-hide-ind';
+            if (w.lop === 'off') { cls += ' promatic_dashboard_enhancer-only-rac'; }
+            else if (w.rac === 'off') { cls += ' promatic_dashboard_enhancer-only-lop'; }
+            return cls;
         }
         return '';
+    },
+
+    /** Si el widget se muestra en la vista IND (y la cuenta no lo ocultó). */
+    _widgetOnInView: function (cardId) {
+        if (this.isWidgetHidden(cardId)) { return false; }
+        for (var i = 0; i < this.VIEW_WIDGETS.length; i++) {
+            if (this.VIEW_WIDGETS[i].id === cardId) { return this.VIEW_WIDGETS[i].ind === 'on'; }
+        }
+        return false;
+    },
+
+    /** En IND no se consultan los widgets de otras vistas (reportes pesados que nadie ve). */
+    _heavyForIndView: function (steps) {
+        var me = this;
+        return steps.filter(function (st) { return !st.card || me._widgetOnInView(st.card); });
     },
 
     /**
@@ -3270,7 +3491,10 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
     applyViewPreset: function () {
         var preset = this.effectiveUiPreset();
         var root = Ext.get('promatic_dashboard_enhancer-panel-root');
-        if (root) { root[preset === 'lop' ? 'addCls' : 'removeCls'](this.VIEW_LOP_CLS); }
+        if (root) {
+            root[preset === 'lop' ? 'addCls' : 'removeCls'](this.VIEW_LOP_CLS);
+            root[preset === 'ind' ? 'addCls' : 'removeCls'](this.VIEW_IND_CLS);
+        }
         this._activePreset = preset;
         this.syncViewSwitch();
         this.syncHiddenWidgets();
@@ -3284,6 +3508,12 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
         if (preset === 'lop') {
             this._afterStartup(function () {
                 if (me._activePreset === 'lop') { me.loadLopWidgets(false); }
+            });
+        }
+        // Los códigos de falla piden un informe: solo si la vista IND los muestra.
+        if (preset === 'ind') {
+            this._afterStartup(function () {
+                if (me._activePreset === 'ind') { me.loadIndFallas(); }
             });
         }
         // Un mapa montado mientras estaba oculto (display:none) midió 0 px;
@@ -3370,7 +3600,7 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
         for (var i = 0; i < this.VIEW_WIDGETS.length; i++) {
             var w = this.VIEW_WIDGETS[i];
             var st = w[preset];
-            if (st === 'off') { continue; }
+            if (!st || st === 'off') { continue; }
             if (this.isWidgetHidden(w.id)) { st = 'hidden'; }
             rows += '<tr><td>' + esc(l(w.title)) + '</td><td class="promatic_dashboard_enhancer-ctl__st promatic_dashboard_enhancer-ctl__st--' + st + '">' + esc(label[st]) + '</td></tr>';
         }
@@ -3437,6 +3667,7 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
                     '<h4>' + esc(l('Vista')) + '</h4>' +
                     radio('rac', 'RAC', l('Renta de autos sueltos')) +
                     radio('lop', 'LOP', l('Administrador de flota')) +
+                    radio('ind', 'IND', l('Máquinas y equipos')) +
                     '<div class="promatic_dashboard_enhancer-ctl__field"><label for="' + idBase + '-prueba">' + esc(l('Modo de prueba')) + '</label>' +
                     '<input type="checkbox" id="' + idBase + '-prueba"><span>' + esc(l('Guardar la vista solo en este navegador, sin cambiar la de la cuenta.')) + '</span></div>' : '') +
                 '<h4>' + esc(l('Widgets de la vista elegida')) + '</h4>' +
@@ -4458,6 +4689,7 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
         }
 
         var records = this.getScopedFleetRecords(onlineTree);
+        this._paintIndHorometro(records);
 
         // fleet.scope 'pilot-selection' sin hojas marcadas en el panel
         // "Principal": estado vacío explícito en vez de números en 0.

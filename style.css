@@ -2038,10 +2038,47 @@ a.promatic_dashboard_enhancer-rank-row:hover .promatic_dashboard_enhancer-chev {
 /* ===== Vistas RAC / LOP =====
    Un solo DOM sirve a las dos vistas; la clase de vista del panel raíz
    decide qué cards se ven. RAC es la vista por omisión (sin clase). */
-.promatic_dashboard_enhancer-panel:not(.promatic_dashboard_enhancer-view-lop) .promatic_dashboard_enhancer-only-lop,
-.promatic_dashboard_enhancer-view-lop .promatic_dashboard_enhancer-only-rac {
+/* IND (industrial) parte de la base de RAC: una card only-lop se ve en IND si el
+   widget la declara con ind:'on'; las que no, llevan hide-ind. only-ind son las
+   exclusivas de IND. IND no muestra la columna de Alertas Generales. */
+.promatic_dashboard_enhancer-panel:not(.promatic_dashboard_enhancer-view-lop):not(.promatic_dashboard_enhancer-view-ind) .promatic_dashboard_enhancer-only-lop,
+.promatic_dashboard_enhancer-view-lop .promatic_dashboard_enhancer-only-rac,
+.promatic_dashboard_enhancer-panel:not(.promatic_dashboard_enhancer-view-ind) .promatic_dashboard_enhancer-only-ind,
+.promatic_dashboard_enhancer-view-ind .promatic_dashboard_enhancer-hide-ind,
+.promatic_dashboard_enhancer-view-ind .promatic_dashboard_enhancer-area-alertas {
     display: none;
 }
+
+/* Tablas de la vista IND (horómetro y códigos de falla). */
+.promatic_dashboard_enhancer-ind-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.78rem;
+    color: var(--g7);
+}
+
+.promatic_dashboard_enhancer-ind-table th {
+    text-align: left;
+    font-weight: 600;
+    padding: 0.35em 0.5em;
+    border-bottom: 1px solid var(--g1);
+}
+
+.promatic_dashboard_enhancer-ind-table td {
+    padding: 0.35em 0.5em;
+    border-bottom: 1px solid var(--g0);
+}
+
+.promatic_dashboard_enhancer-ind-chip {
+    display: inline-block;
+    padding: 0.1em 0.6em;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    color: var(--status-text);
+}
+
+.promatic_dashboard_enhancer-ind-chip--ok { background: var(--status-ok); }
+.promatic_dashboard_enhancer-ind-chip--mal { background: var(--status-danger); }
 
 /* Placeholder de un widget de LOP aún no construido. */
 .promatic_dashboard_enhancer-wip {
