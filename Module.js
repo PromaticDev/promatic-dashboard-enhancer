@@ -5,8 +5,8 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
     // cambios o widget nuevo, patch por fix puntual. moduleBuild (fecha+hora)
     // lo escribe el script de publicación en cada publicación: es el cache-
     // busting del CSS y la traza en consola. No es la versión.
-    version: '0.33.1',
-    moduleBuild: '2026-12-01-1553',
+    version: '0.33.2',
+    moduleBuild: '2026-12-01-1619',
 
     statics: {
         DEBUG_STORAGE_KEY: 'promatic_dashboard_enhancer_debug',
@@ -55,12 +55,15 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
         // mayor se consulta en bloques de este tamaño (máximo en LIMITES).
         fleet: { scope: 'all', maxVehicles: 1500, requestChunkSize: 400 },
         // Vista IND. Horómetro: motohoursTagIds son los ids de tag del nodo que traen
-        // el horómetro del computador del equipo (el id cambia según el modelo de
-        // GPS); si el objeto lo tiene, manda. Medido en una máquina con ese sensor:
-        // sube 1 por cada minuto con el motor andando, así que motohoursTagDivisor
-        // 60 lo pasa a horas. Sin ese tag se usa current_motohours (lo que acumula
-        // PILOT con el sensor de ignición), supuesto en segundos: motohoursDivisor
-        // 3600. faultsMaxObjects: tope de objetos en la única consulta de fallas.
+        // el contador de trabajo del motor del equipo (el id cambia según el modelo de
+        // GPS); si el objeto lo tiene, manda. Es acumulado y en minutos (subió 1 por
+        // minuto con el motor andando y no se reinició entre arranques), por eso
+        // motohoursTagDivisor 60. Sin ese tag se usa current_motohours del nodo (lo que
+        // acumula PILOT con los sensores marcados como horas de motor), en segundos:
+        // motohoursDivisor 3600. Ese contador crece con la máquina apagada si un sensor
+        // que no es de motor (voltaje, combustible) está marcado, y no incluye el valor
+        // inicial que suma la ficha de PILOT. faultsMaxObjects: tope de objetos en la
+        // única consulta de fallas.
         industrial: { motohoursTagIds: [17344], motohoursTagDivisor: 60, motohoursDivisor: 3600, faultsMaxObjects: 50 },
         // Vista activa del panel: 'rac' (renta de autos sueltos) o 'lop'
         // (administrador de flota). Un override en localStorage (modal
@@ -2633,7 +2636,7 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
                 }),
                 this.cardMarkup('ind_horometro', {
                     title: l('Horómetro'),
-                    hint: l('Horas de motor de cada máquina. Si el equipo informa el horómetro de su computador (ECU) se muestra ese; si no, las horas que acumula PILOT con el sensor de ignición desde que se instaló el GPS.'),
+                    hint: l('Horas de motor de cada máquina. Si el equipo informa el contador de trabajo del motor (ECU) se muestra ese; si no, las horas que acumula PILOT con el sensor de ignición. La ficha del objeto en PILOT puede mostrar otro valor.'),
                     noFooter: true,
                     skeleton: 'stats'
                 }),
