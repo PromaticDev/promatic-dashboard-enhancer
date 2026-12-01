@@ -5,8 +5,8 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
     // cambios o widget nuevo, patch por fix puntual. moduleBuild (fecha+hora)
     // lo escribe el script de publicación en cada publicación: es el cache-
     // busting del CSS y la traza en consola. No es la versión.
-    version: '0.33.0',
-    moduleBuild: '2026-12-01-1543',
+    version: '0.33.1',
+    moduleBuild: '2026-12-01-1553',
 
     statics: {
         DEBUG_STORAGE_KEY: 'promatic_dashboard_enhancer_debug',
@@ -54,16 +54,14 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
         // petición es su tamaño, no el total de la flota, así que una flota
         // mayor se consulta en bloques de este tamaño (máximo en LIMITES).
         fleet: { scope: 'all', maxVehicles: 1500, requestChunkSize: 400 },
-        // Vista IND. Horómetro: por defecto el que acumula PILOT con el sensor de
-        // ignición del equipo (current_motohours, en segundos: motohoursDivisor 3600
-        // lo pasa a horas), que existe en todo tipo de máquina y cuenta desde que se
-        // instaló el GPS. motohoursTagIds: ids de tag del nodo que traen el horómetro
-        // del computador del equipo; si se llenan, mandan sobre el de PILOT. Quedan
-        // vacíos porque el sensor de la máquina medida lee TimeRunMILOn (tiempo con la
-        // luz de falla encendida en OBD), que puede no ser horas de motor; el id del
-        // tag cambia según el modelo de GPS. faultsMaxObjects: tope de objetos en la
-        // única consulta de fallas.
-        industrial: { motohoursTagIds: [], motohoursDivisor: 3600, faultsMaxObjects: 50 },
+        // Vista IND. Horómetro: motohoursTagIds son los ids de tag del nodo que traen
+        // el horómetro del computador del equipo (el id cambia según el modelo de
+        // GPS); si el objeto lo tiene, manda. Medido en una máquina con ese sensor:
+        // sube 1 por cada minuto con el motor andando, así que motohoursTagDivisor
+        // 60 lo pasa a horas. Sin ese tag se usa current_motohours (lo que acumula
+        // PILOT con el sensor de ignición), supuesto en segundos: motohoursDivisor
+        // 3600. faultsMaxObjects: tope de objetos en la única consulta de fallas.
+        industrial: { motohoursTagIds: [17344], motohoursTagDivisor: 60, motohoursDivisor: 3600, faultsMaxObjects: 50 },
         // Vista activa del panel: 'rac' (renta de autos sueltos) o 'lop'
         // (administrador de flota). Un override en localStorage (modal
         // "Controles") gana sobre este valor.
@@ -2635,7 +2633,7 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
                 }),
                 this.cardMarkup('ind_horometro', {
                     title: l('Horómetro'),
-                    hint: l('Horas de motor de cada máquina que acumula PILOT con el sensor de ignición, desde que se instaló el GPS. Si la cuenta configura el horómetro del computador del equipo (ECU), se muestra ese.'),
+                    hint: l('Horas de motor de cada máquina. Si el equipo informa el horómetro de su computador (ECU) se muestra ese; si no, las horas que acumula PILOT con el sensor de ignición desde que se instaló el GPS.'),
                     noFooter: true,
                     skeleton: 'stats'
                 }),
@@ -3261,6 +3259,12 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
 
     // ---- Vista IND: horómetro y códigos de falla -----------------------
 
+    /** Parámetro de la sección industrial; si la config no lo trae, el valor por defecto. */
+    _indCfg: function (key) {
+        var v = this._cfgValue('industrial', key);
+        return v === undefined ? this.DEFAULT_CONFIG.industrial[key] : v;
+    },
+
     /** Valor numérico de un tag del nodo (puede venir como {value}); null si falta. */
     _tagNum: function (rec, id) {
         var v = rec.get('tag' + id);
@@ -3278,8 +3282,9 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
     _paintIndHorometro: function (records) {
         if (this.effectiveUiPreset() !== 'ind' || !Ext.get('promatic_dashboard_enhancer-card-body-ind_horometro')) { return; }
         var esc = Ext.String.htmlEncode;
-        var tagIds = this._cfgValue('industrial', 'motohoursTagIds') || [];
-        var divisor = Number(this._cfgValue('industrial', 'motohoursDivisor')) || 1;
+        var tagIds = this._indCfg('motohoursTagIds') || [];
+        var tagDivisor = Number(this._indCfg('motohoursTagDivisor')) || 1;
+        var divisor = Number(this._indCfg('motohoursDivisor')) || 1;
         var rows = [];
         for (var i = 0; i < records.length; i++) {
             var r = records[i];
@@ -3287,7 +3292,7 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
             var hours = null, src = '';
             for (var k = 0; k < tagIds.length && hours === null; k++) {
                 hours = this._tagNum(r, tagIds[k]);
-                if (hours !== null) { src = 'ECU'; }
+                if (hours !== null) { hours = hours / tagDivisor; src = 'ECU'; }
             }
             if (hours === null) {
                 var m = Number(r.get('current_motohours'));
@@ -3324,7 +3329,7 @@ Ext.define('Store.promatic_dashboard_enhancer.Module', {
         if (this._indFallasBusy || this._indFallasBlocked) { return; }
         var tree = this.getOnlineTree();
         if (!tree || !Ext.get('promatic_dashboard_enhancer-card-body-ind_fallas')) { return; }
-        var max = Number(this._cfgValue('industrial', 'faultsMaxObjects')) || 50;
+        var max = Number(this._indCfg('faultsMaxObjects')) || 50;
         var ids = [];
         var recs = this.getScopedFleetRecords(tree);
         for (var i = 0; i < recs.length && ids.length < max; i++) {
